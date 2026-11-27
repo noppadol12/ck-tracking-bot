@@ -108,7 +108,31 @@ function cleanName(line) {
 // ──────────────────────────────────────────────
 //  🤖 Claude Vision (บังคับตอบผ่าน tool)
 // ──────────────────────────────────────────────
-async function parseWithVision(buffer) {
+// ──────────────────────────────────────────────
+//  🖼️ รูปภาพบิล (JPG/PNG/WEBP/GIF) → Vision อย่างเดียว
+// ──────────────────────────────────────────────
+async function parseBillImage(buffer) {
+  const mediaType = detectImageType(buffer);
+  if (!mediaType) throw new Error('ไม่รู้จักชนิดรูปภาพ (รองรับ JPG / PNG / WEBP / GIF)');
+  const parcels = await parseWithVision(buffer, mediaType);
+  console.log('Image parcels:', JSON.stringify(parcels));
+  return parcels;
+}
+
+function detectImageType(buf) {
+  if (buf[0] === 0xFF && buf[1] === 0xD8) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return 'image/png';
+  if (buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP') return 'image/webp';
+  if (buf.slice(0, 3).toString() === 'GIF') return 'image/gif';
+  return null;
+}
+
+async function parseWithVision(buffer, mediaType = 'application/pdf') {
+  const base64 = buffer.toString('base64');
+  const sourceBlock = mediaType === 'application/pdf'
+    ? { type: 'document', source: { type: 'base64', media_type: mediaType, data: base64 } }
+    : { type: 'image',    source: { type: 'base64', media_type: mediaType, data: base64 } };
+
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error('ไม่มี ANTHROPIC_API_KEY');
 
@@ -156,7 +180,7 @@ async function parseWithVision(buffer) {
       messages: [{
         role: 'user',
         content: [
-          { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buffer.toString('base64') } },
+          sourceBlock,
           {
             type: 'text',
             text: `นี่คือใบเสร็จค่าส่งพัสดุ (Flash Express / ไปรษณีย์ไทย)
@@ -205,7 +229,7 @@ async function parseWithVision(buffer) {
 // ──────────────────────────────────────────────
 function formatTrackings(parcels) {
   if (!parcels || parcels.length === 0) {
-    return ['❌ ไม่พบเลขพัสดุในไฟล์นี้ค่ะ\nกรุณาตรวจสอบว่าส่งไฟล์ PDF บิลค่าส่งถูกต้องหรือไม่'];
+    return ['❌ ไม่พบเลขพัสดุในไฟล์นี้ค่ะ\nกรุณาตรวจสอบว่าส่งบิลค่าส่งถูกต้อง และรูปไม่เบลอค่ะ'];
   }
   return parcels.map((p, i) => {
     const lines = [`📮 พัสดุที่ ${i + 1}/${parcels.length}`];
@@ -215,4 +239,4 @@ function formatTrackings(parcels) {
   });
 }
 
-module.exports = { parseBillPDF, formatTrackings, _test: { extractFromText, isThaiDamaged, cleanName } };
+module.exports = { parseBillPDF, parseBillImage, formatTrackings, _test: { extractFromText, isThaiDamaged, cleanName } };
