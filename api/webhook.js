@@ -3,7 +3,7 @@
 //  ไลน์บอทแจ้งเลขพัสดุ — ร้าน ซี.เค.แอร์คอนด์
 // ============================================================
 
-const { parseBillPDF, formatTrackings } = require('../lib/pdfParser');
+const { parseBillPDF, parseBillImage, formatTrackings } = require('../lib/pdfParser');
 
 // In-memory state
 const userState = {};
@@ -17,7 +17,8 @@ module.exports = async (req, res) => {
     await Promise.all(events.map(event => {
       if (event.type === 'message') {
         if (event.message?.type === 'text') return handleTextMessage(event);
-        if (event.message?.type === 'file') return handleFileMessage(event);
+        if (event.message?.type === 'file')  return handleFileMessage(event);
+        if (event.message?.type === 'image') return handleImageMessage(event);
       } else if (event.type === 'postback') {
         return handlePostback(event);
       }
@@ -36,31 +37,49 @@ async function handleFileMessage(event) {
   const messageId  = event.message.id;
   const fileName   = event.message.fileName || '';
 
-  if (!fileName.toLowerCase().endsWith('.pdf')) {
+  const name = fileName.toLowerCase();
+  const isPdf   = name.endsWith('.pdf');
+  const isImage = /\.(jpe?g|png|webp|gif)$/.test(name); // รูปที่ส่งมาแบบ "ไฟล์"
+
+  if (!isPdf && !isImage) {
     return replyToLine(replyToken, [{
       type: 'text',
-      text: '❌ รองรับเฉพาะไฟล์ PDF ค่ะ',
+      text: '❌ รองรับเฉพาะไฟล์ PDF หรือรูปภาพ (JPG / PNG) ค่ะ',
     }]);
   }
 
-  await replyToLine(replyToken, [{
+  return processBill(event, isPdf ? parseBillPDF : parseBillImage);
+}
+
+// ──────────────────────────────────────────────
+//  🖼️ Handle Image Message (รูปบิลค่าส่ง)
+// ──────────────────────────────────────────────
+async function handleImageMessage(event) {
+  return processBill(event, parseBillImage);
+}
+
+// ──────────────────────────────────────────────
+//  ⚙️ อ่านบิล (ใช้ร่วมกันทั้ง PDF และรูปภาพ)
+// ──────────────────────────────────────────────
+async function processBill(event, parser) {
+  await replyToLine(event.replyToken, [{
     type: 'text',
     text: '⏳ กำลังอ่านข้อมูลพัสดุจากบิล กรุณารอสักครู่ค่ะ...',
   }]);
 
   try {
-    const buffer   = await downloadLineFile(messageId);
-    const trackings = await parseBillPDF(buffer);
+    const buffer    = await downloadLineFile(event.message.id);
+    const trackings = await parser(buffer);
     const messages  = formatTrackings(trackings);
 
     for (const text of messages) {
       await pushToLine(event.source.userId, [{ type: 'text', text }]);
     }
   } catch (err) {
-    console.error('PDF error:', err.message);
+    console.error('Bill error:', err.message);
     await pushToLine(event.source.userId, [{
       type: 'text',
-      text: `❌ อ่านไฟล์ไม่ได้ค่ะ (${err.message})`,
+      text: `❌ อ่านบิลไม่ได้ค่ะ (${err.message})`,
     }]);
   }
 }
@@ -122,7 +141,7 @@ async function handlePostback(event) {
 async function sendWelcome(replyToken) {
   return replyToLine(replyToken, [{
     type: 'text',
-    text: '🚚 สวัสดีค่ะ! ร้าน ซี.เค.แอร์คอนด์\n\n📎 ส่งไฟล์ PDF บิลค่าส่ง → แสดงเลขพัสดุทั้งหมด\n📦 หรือเลือกขนส่งด้านล่างเพื่อพิมพ์เลขเดี่ยว',
+    text: '🚚 สวัสดีค่ะ! ร้าน ซี.เค.แอร์คอนด์\n\n📎 ส่งไฟล์ PDF หรือรูปบิลค่าส่ง → แสดงเลขพัสดุทั้งหมด\n📦 หรือเลือกขนส่งด้านล่างเพื่อพิมพ์เลขเดี่ยว',
     quickReply: {
       items: [
         { type: 'action', action: { type: 'postback', label: '📮 EMS',   data: 'carrier=EMS',   displayText: 'EMS' } },
